@@ -1,0 +1,64 @@
+# Local automation stack for LendLoop.
+#   docker compose up -d                              -> n8n + Mailpit
+#   docker compose --profile setup run --rm n8n-import  -> import workflows + Mailpit SMTP credential
+#   docker compose --profile tunnel up -d tunnel      -> public URL for n8n (when Convex runs in the cloud)
+#
+# Secrets live in n8n/.env (git-ignored) and are read by Code nodes via $env.
+# Nothing secret is baked into the image, this file, or the workflow JSON.
+
+x-n8n: &n8n
+  image: docker.n8n.io/n8nio/n8n:2.48.4
+  env_file: ./n8n/.env
+  environment:
+    N8N_PORT: "5678"
+    N8N_PROTOCOL: http
+    WEBHOOK_URL: ${N8N_PUBLIC_URL:-http://localhost:5678/}
+    N8N_SECURE_COOKIE: "false"            # localhost only; true behind HTTPS in production
+    N8N_BLOCK_ENV_ACCESS_IN_NODE: "false" # Code nodes read LENDLOOP_* secrets from env
+    NODE_FUNCTION_ALLOW_BUILTIN: crypto   # HMAC signing/verification in Code nodes
+    N8N_RUNNERS_ENABLED: "true"
+    N8N_DIAGNOSTICS_ENABLED: "false"
+    N8N_PERSONALIZATION_ENABLED: "false"
+    EXECUTIONS_DATA_PRUNE: "true"         # data minimisation: keep execution logs 7 days
+    EXECUTIONS_DATA_MAX_AGE: "168"
+  extra_hosts:
+    - "host.docker.internal:host-gateway" # reach a local Convex backend on the host
+  volumes:
+    - n8n_data:/home/node/.n8n
+    - ./n8n/workflows:/workflows:ro
+    - ./n8n/credentials:/credentials:ro
+
+services:
+  n8n:
+    <<: *n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5678:5678"
+    depends_on:
+      - mailpit
+
+  n8n-import:
+    <<: *n8n
+    profiles: ["setup"]
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - >
+        n8n import:credentials --input=/credentials/mailpit-smtp.json &&
+        n8n import:workflow --separate --input=/workflows
+
+  mailpit:
+    image: axllent/mailpit:v1.27.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025" # inbox UI: http://localhost:8025
+
+  tunnel:
+    image: cloudflare/cloudflared:2025.8.0
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate --url http://n8n:5678
+    depends_on:
+      - n8n
+
+volumes:
+  n8n_data:

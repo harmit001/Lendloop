@@ -1,0 +1,112 @@
+{
+  "id": "LLerrorHandler01",
+  "name": "LendLoop – Error handler",
+  "active": false,
+  "nodes": [
+    {
+      "id": "669678f1-7cbb-4962-b854-4abca6e93eb0",
+      "name": "On workflow error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "50d9959c-9c23-4fc3-ad3d-294446c2ad03",
+      "name": "Summarize failure",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const e = $input.first().json;\n// Deliberately excludes item data / payloads (may contain personal data).\nconst lines = [\n  `Workflow: ${e.workflow?.name ?? 'unknown'} (${e.workflow?.id ?? '-'})`,\n  `Execution: ${e.execution?.id ?? '-'} — ${e.execution?.url ?? 'n/a'}`,\n  `Mode: ${e.execution?.mode ?? '-'}`,\n  `Failed node: ${e.execution?.lastNodeExecuted ?? e.execution?.error?.node?.name ?? '-'}`,\n  `Error: ${String(e.execution?.error?.message ?? e.trigger?.error?.message ?? 'unknown').slice(0, 500)}`,\n  `Time: ${new Date().toISOString()}`,\n];\nconsole.error('[lendloop-error]', lines.join(' | '));\nreturn [{ json: {\n  subject: `[LendLoop] Automation failure in ${e.workflow?.name ?? 'workflow'}`,\n  text: lines.join('\\n'),\n} }];"
+      }
+    },
+    {
+      "id": "c371b6ed-f6bc-4367-9beb-91275c7b679f",
+      "name": "Alert ops",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        440,
+        200
+      ],
+      "parameters": {
+        "fromEmail": "={{ $env.LENDLOOP_FROM_EMAIL }}",
+        "toEmail": "={{ $env.LENDLOOP_ALERT_EMAIL }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "LLmailpitSmtp001",
+          "name": "LendLoop SMTP (Mailpit)"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000
+    },
+    {
+      "id": "698df433-9d40-4125-8db5-7e7bae004e73",
+      "name": "Note 1ced",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -60
+      ],
+      "parameters": {
+        "content": "## Error workflow\nSet as the **error workflow** of both LendLoop workflows. Sends a PII-free summary (workflow, execution link, failing node, message) to `LENDLOOP_ALERT_EMAIL` and logs it, so no run fails silently.",
+        "width": 460,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "On workflow error": {
+      "main": [
+        [
+          {
+            "node": "Summarize failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize failure": {
+      "main": [
+        [
+          {
+            "node": "Alert ops",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "all",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "pinData": {},
+  "tags": [],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
