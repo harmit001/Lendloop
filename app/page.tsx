@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { SignInButton, SignedIn, SignedOut } from "@clerk/nextjs";
+import { Show, SignInButton } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { CATEGORY_LABELS } from "@/lib/format";
@@ -18,11 +18,11 @@ export default function PublicHome() {
             Lend<span>Loop</span>
           </Link>
           <div className="spacer" />
-          <SignedIn>
+          <Show when="signed-in">
             <Link href="/app" className="btn primary">
               Open the board
             </Link>
-          </SignedIn>
+          </Show>
         </div>
       </header>
 
@@ -30,16 +30,16 @@ export default function PublicHome() {
         <section className="hero">
           <h1>Borrow what you need. Lend what you don&apos;t.</h1>
           <p>The neighborhood shelf for drills, ladders, tents and everything in between.</p>
-          <SignedOut>
+          <Show when="signed-out">
             <SignInButton mode="modal" forceRedirectUrl="/app">
               <button className="primary">Sign in to lend or borrow</button>
             </SignInButton>
-          </SignedOut>
-          <SignedIn>
+          </Show>
+          <Show when="signed-in">
             <Link href="/app" className="btn primary">
               Go to the board
             </Link>
-          </SignedIn>
+          </Show>
         </section>
 
         <main>
