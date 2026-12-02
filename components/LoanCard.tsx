@@ -5,7 +5,7 @@ import { useMutation } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { FunctionReturnType } from "convex/server";
 import { errorMessage } from "@/lib/errors";
-import { formatDate, timeAgo } from "@/lib/format";
+import { formatDate, timeAgo, todayIso } from "@/lib/format";
 
 export type Loan = FunctionReturnType<typeof api.loans.myRequests>[number];
 
@@ -22,9 +22,11 @@ const KIND_LABEL = {
   request_notification: "Notification",
 } as const;
 
-export function StatusBadge({ loan }: { loan: Pick<Loan, "status" | "overdue"> }) {
+export function StatusBadge({ loan }: { loan: Pick<Loan, "status" | "overdue" | "startDate"> }) {
   if (loan.overdue) return <span className="badge danger">Overdue</span>;
-  const label = loan.status === "approved" ? "On loan" : loan.status;
+  // An approved loan that hasn't started yet is booked, not out on loan.
+  const label =
+    loan.status === "approved" ? (loan.startDate > todayIso() ? "Approved" : "On loan") : loan.status;
   return <span className={`badge ${STATUS_CLASS[loan.status]}`}>{label}</span>;
 }
 

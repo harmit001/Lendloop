@@ -45,7 +45,7 @@ export default function PublicHome() {
         <main>
           <div className="page-head">
             <h2>Available right now</h2>
-            {tools && <span className="meta">{tools.length} tools</span>}
+            {tools && <span className="meta">{tools.length} {tools.length === 1 ? "tool" : "tools"}</span>}
           </div>
           {tools === undefined ? (
             <p className="empty">Loading…</p>
