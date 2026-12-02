@@ -9,3 +9,5 @@ n8n/.env
 .DS_Store
 .vercel
 coverage
+*.tsbuildinfo
+.claude/

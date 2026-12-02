@@ -6,8 +6,8 @@ A neighborhood tool-lending board. Neighbors list tools, request to borrow them 
 
 | Layer | Choice |
 |---|---|
-| Web | Next.js 15 (App Router), TypeScript |
-| Auth | Clerk (JWT template `convex`) |
+| Web | Next.js 16 (App Router), React 19, TypeScript |
+| Auth | Clerk (`@clerk/nextjs` 7, JWT template `convex`) |
 | Data + backend logic | Convex (queries, mutations, scheduled actions, HTTP actions) |
 | Automation | n8n 2.x (self-hosted via Docker) + Mailpit as a local SMTP inbox |
 | Tests | Vitest (signing, validation, n8n ↔ Convex contract) |
@@ -18,7 +18,7 @@ A neighborhood tool-lending board. Neighbors list tools, request to borrow them 
 
 1. [Features](#features)
 2. [Architecture](#architecture)
-3. [Local setup](#local-setup)
+3. [Local setup](#local-setup): [quick start](#quick-start), [reviewer tour](#a-five-minute-tour-for-reviewers), [troubleshooting](#troubleshooting)
 4. [Environment variables](#environment-variables)
 5. [Roles and access control](#roles-and-access-control)
 6. [n8n integration](#n8n-integration)
@@ -107,67 +107,133 @@ A `sent` key is never sent again. A `failed` key, or a `pending` claim older tha
 
 ## Local setup
 
-**Prerequisites:** Node 20+, Docker, a free [Clerk](https://clerk.com) app, and a free [Convex](https://convex.dev) account.
+The app runs fully on your machine. The quick start below gets the web app, auth and the Convex backend working in about 10 minutes, and **does not need a Convex account** (Convex runs locally). n8n and email notifications are an optional extra step.
 
-### 1. App + Convex
+**Prerequisites**
+
+- Node.js 20+ (tested on 22) and npm
+- A free [Clerk](https://dashboard.clerk.com) account (for sign-in)
+- Docker Desktop, only for the optional n8n + Mailpit step
+
+Commands below work in PowerShell, macOS and Linux shells unless marked otherwise.
+
+### Quick start
+
+#### 1. Install and start Convex
 
 ```bash
+git clone https://github.com/harmit001/Lendloop.git lendloop
+cd lendloop
 npm install
-npx convex dev          # creates a dev deployment, writes CONVEX_DEPLOYMENT + NEXT_PUBLIC_CONVEX_URL to .env.local
+npx convex dev
 ```
 
-Leave `npx convex dev` running (it pushes functions and regenerates `convex/_generated`).
+On first run `npx convex dev` asks how to run. Choose **"Start without an account (run Convex locally)"** for the simplest setup, or log in to use a free cloud dev deployment. It then writes `CONVEX_DEPLOYMENT`, `NEXT_PUBLIC_CONVEX_URL` and `NEXT_PUBLIC_CONVEX_SITE_URL` to `.env.local`, pushes the functions and regenerates `convex/_generated`.
 
-### 2. Clerk
+**Leave this terminal running.** Open a second terminal in the same folder for the next steps.
 
-1. Create a Clerk application and copy the keys into `.env.local`:
+#### 2. Create a Clerk app and add its keys
+
+1. In the [Clerk dashboard](https://dashboard.clerk.com), create an application (enable **Email** and/or **Google** sign-in).
+2. Go to **Configure → API keys** and add both keys to the end of `.env.local`:
    ```
    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=pk_test_...
    CLERK_SECRET_KEY=sk_test_...
    ```
-2. In Clerk → **JWT templates** → **New template** → **Convex** (name must stay `convex`). Add the email claim if it isn't there:
+3. Go to **Configure → JWT templates → New template → Convex**. Keep the name **`convex`** (the app asks Clerk for a token by that name). Make sure the claims include `email` and `name`:
    ```json
-   { "email": "{{user.primary_email_address}}", "name": "{{user.full_name}}" }
+   {
+     "aud": "convex",
+     "name": "{{user.full_name}}",
+     "email": "{{user.primary_email_address}}"
+   }
    ```
-3. Copy the template's **Issuer** URL.
+   Save, and copy the template's **Issuer** URL (looks like `https://<something>.clerk.accounts.dev`).
 
-### 3. Convex environment (server-side secrets)
+#### 3. Tell Convex about Clerk and pick an admin
 
 ```bash
 npx convex env set CLERK_JWT_ISSUER_DOMAIN https://<your-instance>.clerk.accounts.dev
 npx convex env set ADMIN_EMAILS you@example.com
-npx convex env set LENDLOOP_TO_N8N_SECRET "$(openssl rand -hex 32)"
-npx convex env set N8N_TO_LENDLOOP_SECRET "$(openssl rand -hex 32)"
-npx convex env set N8N_REQUEST_WEBHOOK_URL https://<public-n8n-url>/webhook/lendloop/loan-events
 ```
 
-### 4. n8n + Mailpit (Docker)
+`ADMIN_EMAILS` is a comma-separated list. Whoever signs in with one of those emails becomes an admin.
+
+#### 4. Run the app
 
 ```bash
-cp n8n/.env.example n8n/.env
-# Fill in: N8N_ENCRYPTION_KEY, both LENDLOOP secrets (same values as above),
-# LENDLOOP_CONVEX_SITE_URL = https://<deployment>.convex.site  (note: .site, not .cloud)
-
-docker compose --profile setup run --rm n8n-import   # imports 3 workflows + Mailpit SMTP credential
-docker compose up -d                                # n8n on :5678, Mailpit inbox on :8025
+npm run dev
 ```
 
-Open n8n at <http://localhost:5678>, create the owner account, then **activate** *LendLoop – Request notification* and *LendLoop – Overdue reminders*. Both already point at *LendLoop – Error handler* as their error workflow (Settings → Error workflow).
+Open <http://localhost:3000>, click **Sign in to lend or borrow → Sign up** (a new Clerk app has no users yet, so "Sign in" alone won't find your account), and use the email from `ADMIN_EMAILS`. You land on the board with an **Admin** tab.
 
-> **Webhook reachability.** A cloud Convex deployment can't call `localhost`. Pick one:
-> - **Tunnel (default):** `docker compose --profile tunnel up -d tunnel`, read the `https://*.trycloudflare.com` URL from `docker compose logs tunnel`, set `N8N_PUBLIC_URL` to it, restart n8n, and use `<url>/webhook/lendloop/loan-events` for `N8N_REQUEST_WEBHOOK_URL`.
-> - **n8n Cloud:** import the three JSON files, create an SMTP credential, add the same variables in n8n Cloud, and skip Docker.
-> - **Local Convex deployment:** run Convex locally (`npx convex deployment select local`). n8n then reaches Convex at `http://host.docker.internal:3211`, and Convex reaches n8n at `http://localhost:5678`.
+That's everything needed to review the app. Requests still work without n8n. Their notifications just wait in the outbox and show as failed deliveries in Admin after the retries run out.
 
-### 5. Run
+### A five-minute tour for reviewers
 
-```bash
-npm run dev     # http://localhost:3000
-```
+1. **My listings → + List a tool.** Create a tool. It appears on **All tools** and, name and category only, on the public page `/`.
+2. **Get a second neighbor.** Sign up with another email in a private window or second browser profile. As that user, request the tool for a date range on **All tools**.
+   - No second email handy? Act as a test borrower straight from the CLI (dev deployments only). Get the tool id from `npx convex data tools`:
+     ```bash
+     npx convex run users:store '{}' --identity '{"subject":"b1","issuer":"https://test.local","tokenIdentifier":"https://test.local|b1","name":"Test Borrower","email":"borrower@example.test"}'
+     npx convex run loans:request '{"toolId":"<tool id>","startDate":"2030-01-10","endDate":"2030-01-12"}' --identity '<same identity JSON>'
+     ```
+     (In PowerShell, keep the JSON in single quotes as shown. In `cmd.exe`, escape the inner double quotes.)
+3. **Incoming requests** (as the owner): approve, decline, mark returned. Pages update live.
+4. **Try to break the rules:** overlapping dates, past dates, end before start, more than 30 days, a second pending request for the same tool, borrowing your own tool. Each is rejected by the server with a clear message.
+5. **Admin:** all loans with a status filter, Trusted Lender toggle (the badge appears in that user's header), listing moderation, failed webhook deliveries with **Retry**.
 
-Sign in with the email listed in `ADMIN_EMAILS` to get the admin role. Use a second browser profile for a second neighbor. Watch the emails arrive at <http://localhost:8025>.
+### Optional: n8n + email notifications (Docker)
 
-**Trying the overdue flow:** approve a loan, then shorten its `endDate` to a past date in the Convex dashboard (Data → loans), and click **Execute workflow** on *Overdue reminders*. Run it again and nothing is re-sent (already reminded today). The loan card shows *"Reminder sent just now"*.
+This adds the request notifications, daily overdue reminders and the error workflow. Emails land in a local Mailpit inbox, so nothing is really sent.
+
+1. Generate two secrets (any 64-char hex strings; this works everywhere Node is installed):
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   ```
+   Run it three times: one for each LendLoop secret below, and one for `N8N_ENCRYPTION_KEY`.
+
+2. Give the secrets to Convex, and point Convex at n8n:
+   ```bash
+   npx convex env set LENDLOOP_TO_N8N_SECRET <secret-1>
+   npx convex env set N8N_TO_LENDLOOP_SECRET <secret-2>
+   npx convex env set N8N_REQUEST_WEBHOOK_URL http://localhost:5678/webhook/lendloop/loan-events
+   ```
+   The `localhost` URL works with a **local** Convex backend (step 1 quick start). With a cloud Convex deployment, use a public URL instead (see *Webhook reachability* below).
+
+3. Create `n8n/.env` from the example and fill it in:
+   ```bash
+   cp n8n/.env.example n8n/.env        # PowerShell: Copy-Item n8n/.env.example n8n/.env
+   ```
+   - `N8N_ENCRYPTION_KEY`: your third secret
+   - `LENDLOOP_TO_N8N_SECRET`, `N8N_TO_LENDLOOP_SECRET`: the **same** values you gave Convex
+   - `LENDLOOP_CONVEX_SITE_URL`: `http://host.docker.internal:3211` for local Convex, or `https://<deployment>.convex.site` for cloud (note `.site`, not `.cloud`)
+
+4. Import the workflows and start the containers:
+   ```bash
+   docker compose --profile setup run --rm n8n-import   # imports 3 workflows + Mailpit SMTP credential
+   docker compose up -d                                # n8n on :5678, Mailpit inbox on :8025
+   ```
+
+5. Open n8n at <http://localhost:5678>, create the owner account, then **activate** *LendLoop – Request notification* and *LendLoop – Overdue reminders*. Both already use *LendLoop – Error handler* as their error workflow.
+
+6. Request a tool in the app and watch the email arrive at <http://localhost:8025>. The loan card shows *"Notification sent just now"*.
+
+**Trying the overdue flow:** approve a loan, then change its `endDate` to a past date in the Convex dashboard (`npx convex dashboard` → Data → loans), and click **Execute workflow** on *Overdue reminders*. Run it again and nothing is re-sent (already reminded today). The loan card shows *"Reminder sent just now"*.
+
+> **Webhook reachability with cloud Convex.** A cloud deployment can't call your `localhost`. Either start the tunnel (`docker compose --profile tunnel up -d tunnel`, read the `https://*.trycloudflare.com` URL from `docker compose logs tunnel`, set `N8N_PUBLIC_URL` to it in `n8n/.env`, restart n8n, and use `<url>/webhook/lendloop/loan-events` for `N8N_REQUEST_WEBHOOK_URL`), or import the three workflow files into n8n Cloud.
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Clerk says *"This app uses an outdated version of Clerk"* | Old `@clerk/nextjs` in `node_modules`. Run `npm install` (the project pins Clerk 7.x) and restart `npm run dev`. |
+| `NEXT_PUBLIC_CONVEX_URL is not set` | `npx convex dev` hasn't run yet in this folder, or `.env.local` was deleted. Run it again. |
+| Signed in, but the board stays on *Loading…* or empty and the Admin tab never appears | Convex is rejecting the Clerk token. Check that the JWT template is named exactly `convex` and that `CLERK_JWT_ISSUER_DOMAIN` matches the template's Issuer (`npx convex env list`). |
+| "Sign in" can't find your account | New Clerk apps have no users. Use **Sign up** first, and finish the email code step. |
+| Signed in but no **Admin** tab | Your email isn't in `ADMIN_EMAILS`. Set it, then reload the board (the role is applied on the next visit). |
+| Pages don't update / requests hang | The `npx convex dev` terminal was closed. Start it again; it also runs the local backend. |
+| No emails in Mailpit | n8n is optional. If you set it up: check both workflows are **active**, the secrets match on both sides, and the loan card or Admin → failed deliveries for the error. |
 
 ---
 
@@ -175,9 +241,9 @@ Sign in with the email listed in `ADMIN_EMAILS` to get the admin role. Use a sec
 
 | Variable | Where | Purpose |
 |---|---|---|
-| `NEXT_PUBLIC_CONVEX_URL`, `CONVEX_DEPLOYMENT` | `.env.local` | Written by `npx convex dev` |
+| `NEXT_PUBLIC_CONVEX_URL`, `NEXT_PUBLIC_CONVEX_SITE_URL`, `CONVEX_DEPLOYMENT` | `.env.local` | Written by `npx convex dev` |
 | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | `.env.local` | Clerk frontend key |
-| `CLERK_SECRET_KEY` | `.env.local` | Clerk server key (middleware) |
+| `CLERK_SECRET_KEY` | `.env.local` | Clerk server key (used by `proxy.ts`) |
 | `CLERK_JWT_ISSUER_DOMAIN` | Convex env | Lets Convex verify Clerk JWTs |
 | `ADMIN_EMAILS` | Convex env | Comma-separated bootstrap admins (promoted on sign-in) |
 | `N8N_REQUEST_WEBHOOK_URL` | Convex env | n8n production webhook URL for loan events |
@@ -195,7 +261,7 @@ Sign in with the email listed in `ADMIN_EMAILS` to get the admin role. Use a sec
 
 Roles live in the Convex `users` table (`admin` | `user`). They are never taken from the client or from editable Clerk metadata. The `users.store` mutation builds the profile from the **verified JWT** (name and email can't be spoofed through arguments) and promotes emails listed in `ADMIN_EMAILS`.
 
-All enforcement happens **inside Convex functions** through `convex/lib/auth.ts` (`requireUser`, `requireAdmin`, `canManageTool`). The Next.js middleware and hidden UI buttons only make the app easier to use. They are not the security boundary.
+All enforcement happens **inside Convex functions** through `convex/lib/auth.ts` (`requireUser`, `requireAdmin`, `canManageTool`). The Next.js route gate (`proxy.ts`) and hidden UI buttons only make the app easier to use. They are not the security boundary.
 
 | Action | user | admin | Enforced in |
 |---|---|---|---|
@@ -295,7 +361,7 @@ npm run build
 ```
 app/                      Next.js App Router
   page.tsx                Public page
-  app/                    Signed-in area (middleware-protected)
+  app/                    Signed-in area (gated by proxy.ts)
     page.tsx              All tools (filter + borrow)
     listings/ requests/ incoming/ admin/
 components/               LoanCard (actions + automation activity), providers, useStoreUser
@@ -310,6 +376,7 @@ convex/
   http.ts                 Signed HTTP endpoints for n8n
 n8n/workflows/            Exported workflow JSON (no secrets)
 n8n/credentials/          Mailpit SMTP credential (local only, no secret)
+proxy.ts                  Clerk route gate for /app (UX only; real checks are in Convex)
 docker-compose.yml        n8n + Mailpit (+ optional import / tunnel profiles)
 tests/                    Vitest
 ```
